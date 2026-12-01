@@ -472,6 +472,33 @@ function fakeFetch(routes) {
   eq('入口：ログイン画面は開ける', middleware(req('/login.html')).headers.get('x-middleware-next'), '1');
   eq('入口：ログインしていれば通す', middleware(req('/', okCookie)).headers.get('x-middleware-next'), '1');
 
+  // GAS からの自動取得（合言葉）
+  const KEY = 'k'.repeat(48);
+  const keyReq = (p, key) => new Request(`https://example.vercel.app${p}`, { method: 'POST', headers: key ? { 'X-Lookup-Key': key } : {} });
+  process.env.LOOKUP_KEY = KEY;
+  eq('合言葉：正しければ /api/lookup を通す', middleware(keyReq('/api/lookup', KEY)).headers.get('x-middleware-next'), '1');
+  eq('合言葉：違えば 401', middleware(keyReq('/api/lookup', KEY + 'x')).status, 401);
+  eq('合言葉：/api/lookup 以外には使えない（画面）', middleware(keyReq('/', KEY)).status, 302);
+  eq('合言葉：/api/lookup 以外には使えない（ほかのAPI）', middleware(keyReq('/api/logout', KEY)).status, 401);
+  process.env.LOOKUP_KEY = 'short';
+  eq('合言葉：LOOKUP_KEY が短すぎる設定では入口ごと閉じる', middleware(keyReq('/api/lookup', 'short')).status, 401);
+  delete process.env.LOOKUP_KEY;
+  eq('合言葉：LOOKUP_KEY が未設定なら入口ごと閉じる', middleware(keyReq('/api/lookup', '')).status, 401);
+
+  {
+    const { default: lookupHandler } = await load('api/lookup.js');
+    process.env.LOOKUP_KEY = KEY;
+    const call = async (headers, body) => {
+      const out = {};
+      const res = { status: (c) => ((out.status = c), res), json: (o) => ((out.body = o), res) };
+      await lookupHandler({ method: 'POST', headers, body }, res);
+      return out;
+    };
+    eq('API本体：合言葉が違えば 401（入口を素通りしたとき用）', (await call({ 'x-lookup-key': 'wrong' }, {})).status, 401);
+    eq('API本体：合言葉が合えば中身へ進む', (await call({ 'x-lookup-key': KEY }, {})).body.message, '書籍タイトルも出版実績URLも空です');
+    delete process.env.LOOKUP_KEY;
+  }
+
 
   console.log(`\n${pass + fail}件中 ${pass}件OK / ${fail}件NG`);
   process.exit(fail ? 1 : 0);

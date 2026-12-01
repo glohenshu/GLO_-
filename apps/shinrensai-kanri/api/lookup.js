@@ -2,12 +2,14 @@
 //   POST { title: 書籍タイトル（H列）, url: 出版実績URL（N列。空でもよい）,
 //          subtitle: サブタイトル（I列）, releaseDate: 刊行日（G列） }
 
-import { readSession } from './_lib/session.js';
+//   人は Google ログインのCookieで、GAS（出版実績の新着通知）は X-Lookup-Key の合言葉で呼ぶ
+
+import { readSession, hasLookupKey, LOOKUP_KEY_HEADER } from './_lib/session.js';
 import { lookupBook } from './_lib/lookup.js';
 
 export default async function handler(req, res) {
   // middleware.js でも止めているが、設定ミスで素通りしたときのためにここでも確かめる
-  if (!readSession(req.headers.cookie)) {
+  if (!readSession(req.headers.cookie) && !hasLookupKey(req.headers[LOOKUP_KEY_HEADER])) {
     res.status(401).json({ error: 'ログインしてください' });
     return;
   }

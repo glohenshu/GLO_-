@@ -12,7 +12,7 @@
 // （next() の中身がこれだけなので、パッケージは入れていない）。
 // ============================================================
 
-import { readSession } from './api/_lib/session.js';
+import { readSession, hasLookupKey, LOOKUP_KEY_HEADER } from './api/_lib/session.js';
 
 export const config = {
   runtime: 'nodejs',
@@ -30,7 +30,10 @@ const PUBLIC_PATHS = new Set([
 export default function middleware(request) {
   const url = new URL(request.url);
 
-  if (PUBLIC_PATHS.has(url.pathname) || readSession(request.headers.get('cookie'))) {
+  // GAS からの自動取得は、/api/lookup に限って合言葉で通す（session.js の hasLookupKey）
+  const byKey = url.pathname === '/api/lookup' && hasLookupKey(request.headers.get(LOOKUP_KEY_HEADER));
+
+  if (PUBLIC_PATHS.has(url.pathname) || byKey || readSession(request.headers.get('cookie'))) {
     return new Response(null, { headers: { 'x-middleware-next': '1' } });
   }
 

@@ -112,6 +112,28 @@ export function readSession(cookieHeader, c = config(), now = Date.now()) {
 }
 
 
+// ============================================================
+// 合言葉（GASからの自動取得用）
+//
+// 出版実績の新着通知GAS（gas/shuppan-shinchaku-chatwork.gs）は、人がログインせずに
+// /api/lookup を呼ぶ。そのときだけ、ヘッダー X-Lookup-Key の合言葉で通す。
+//   LOOKUP_KEY … Vercel の環境変数。GASのスクリプト プロパティにも同じ値を入れる。32文字以上
+// 合言葉で通すのは /api/lookup だけ（画面やほかのAPIには使えない）。
+// 未設定・短すぎるときは、合言葉の入口ごと閉じる。
+// ============================================================
+
+export const LOOKUP_KEY_HEADER = 'x-lookup-key';
+
+export function hasLookupKey(given, key = String(process.env.LOOKUP_KEY || '')) {
+  if (key.length < 32 || !given) return false;
+
+  // 長さで比べ方が変わらないよう、両方を同じ長さのハッシュにしてから比べる
+  const a = crypto.createHash('sha256').update(String(given)).digest();
+  const b = crypto.createHash('sha256').update(key).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+
 // SameSite は Lax にする。Strict だと、チャットなど別のサイトに貼ったリンクから
 // 開いたときにCookieが送られず、毎回ログイン画面に戻されるため。
 // Lax でも、別のサイトからの POST（書き込みや取得の依頼）にはCookieが付かない。
