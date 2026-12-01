@@ -40,6 +40,13 @@
 //                      新着の一覧も自動転記もツール経由なので、無ければ動かない
 //   SEEN_IDS         … 見た書籍の番号。このスクリプトが書く。消すと次回は全件を「見た」ことにし直す
 //   FAIL_COUNT       … 続けて読めなかった回数。このスクリプトが書く
+//
+// ログ：付けたシートの「自動転記ログ」タブに1行ずつ書き足す。タブが無ければ非表示で作る。
+//   非表示のままでも書き足される。タブ名を変える・消すと、次の書き込みで作り直す。
+//   書く場面：自動で入れたとき／新着が見つかったとき（夜明けに該当行が無くても）／
+//            新着を自動で入れられなかったとき／出版実績を6時間続けて読めなかったとき。
+//   前から公開されていた書籍で埋められなかったときは書かない（毎時同じ行が増えるため）。
+//   ログが書けなくても、通知と自動転記は止めない。
 
 const SHINCHAKU_YOAKE_SHEET_ID = '1N4WMRx0AzK2e0GYl1M6hKeTUjiMs0qM62IzXC22yj9s';
 const SHINCHAKU_YOAKE_SHEET_NAME = '情報入力用';
@@ -50,6 +57,10 @@ const SHINCHAKU_SEEN_LIMIT = 300;
 
 // 続けてこの回数読めなかったら、Chatwork に一度だけ知らせる（1時間ごとなので6時間）
 const SHINCHAKU_FAIL_ALERT = 6;
+
+// ログのタブ
+const SHINCHAKU_LOG_SHEET_NAME = '自動転記ログ';
+const SHINCHAKU_LOG_HEADER = ['日時', '種類', '書籍タイトル', '行', 'カテゴリコード', '入れた項目', '取れなかった項目・理由', '出版実績URL'];
 
 // 「情報入力用」の列。0始まり（A=0）。夜明け入力サポートツール（apps/shinrensai-kanri/sheet-logic.js）と同じ並び
 const SHINCHAKU_COL = { code: 1, productionNo: 2, releaseDate: 6, title: 7, subtitle: 8, url: 13 };
@@ -124,6 +135,7 @@ function checkShinchaku() {
     props.setProperty('FAIL_COUNT', String(fails));
     console.warn(`出版実績を読めませんでした（${fails}回目）：${e.message}`);
     if (fails === SHINCHAKU_FAIL_ALERT) {
+      appendShinchakuLog_([logRow_('エラー', null, null, '', `${SHINCHAKU_FAIL_ALERT}時間続けて出版実績を読めませんでした：${e.message}`)]);
       postChatwork_(settings, `[info][title]出版実績の新着を確かめられません[/title]` +
         `${SHINCHAKU_FAIL_ALERT}時間続けて出版実績サイトを読めませんでした。\n最後の理由：${e.message}\n読めるようになれば、届いていない新着もまとめて知らせます。[/info]`);
     }
@@ -160,7 +172,29 @@ function checkShinchaku() {
     return;
   }
 
+  // 自動で入れた記録は、投稿の前に残す（シートはもう書き換わっているので、投稿に失敗しても残す）
+  const filledLogs = [];
+  const otherLogs = [];
+  items.forEach((it) => {
+    const isFresh = freshIds.has(it.id);
+    const hits = report.byItem[it.id] || [];
+    hits.forEach((r) => {
+      if (r.filled.length) {
+        filledLogs.push(logRow_(isFresh ? '自動転記（新着）' : '自動転記（前から公開）', it, r, r.filled.join('・'), r.missing.join('、')));
+      } else if (isFresh) {
+        otherLogs.push(logRow_('転記できず', it, r, '', r.error || r.missing.join('、') || '入れられる値がありませんでした'));
+      }
+    });
+    if (isFresh && !hits.length) {
+      otherLogs.push(logRow_('新着', it, null, '', report.error ? `夜明けとの突き合わせができませんでした：${report.error}` : '夜明けにN列が空の該当行なし'));
+    }
+  });
+  appendShinchakuLog_(filledLogs);
+
   postChatwork_(settings, buildShinchakuMessage_(fresh, report, earlier));
+
+  // 新着の記録は、投稿できてから残す（投稿に失敗したら次回また知らせるので、二重に残さない）
+  appendShinchakuLog_(otherLogs);
 
   // 投稿できてから「見た」ことにする（投稿に失敗したら次回また知らせる）
   const merged = fresh.map((it) => it.id).concat(seen).slice(0, SHINCHAKU_SEEN_LIMIT);
@@ -390,6 +424,50 @@ function writeYoakeRow_(row, result, out) {
     SpreadsheetApp.flush();
   } finally {
     lock.releaseLock();
+  }
+}
+
+
+// ============================================================
+// ログ（「自動転記ログ」タブ）
+// ============================================================
+
+// 1行ぶん。it は書籍、r は夜明けの行の結果（無ければ null）
+function logRow_(kind, it, r, filled, note) {
+  return [
+    new Date(),
+    kind,
+    it ? it.title : '',
+    r ? r.rowNumber : '',
+    r ? r.code : '',
+    filled || '',
+    note || '',
+    it ? it.link : '',
+  ];
+}
+
+// タブが無ければ非表示で作る（見出し行は太字で固定）
+function shinchakuLogSheet_() {
+  const ss = yoakeSpreadsheet_();
+  let sheet = ss.getSheetByName(SHINCHAKU_LOG_SHEET_NAME);
+  if (sheet) return sheet;
+
+  sheet = ss.insertSheet(SHINCHAKU_LOG_SHEET_NAME);
+  sheet.getRange(1, 1, 1, SHINCHAKU_LOG_HEADER.length).setValues([SHINCHAKU_LOG_HEADER]).setFontWeight('bold');
+  sheet.setFrozenRows(1);
+  sheet.getRange('A:A').setNumberFormat('yyyy/MM/dd HH:mm');
+  sheet.hideSheet();
+  return sheet;
+}
+
+// ログが書けなくても、通知と自動転記は止めない
+function appendShinchakuLog_(rows) {
+  if (!rows || !rows.length) return;
+  try {
+    const sheet = shinchakuLogSheet_();
+    sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, SHINCHAKU_LOG_HEADER.length).setValues(rows);
+  } catch (e) {
+    console.warn(`「${SHINCHAKU_LOG_SHEET_NAME}」に書けませんでした：${e.message}`);
   }
 }
 
