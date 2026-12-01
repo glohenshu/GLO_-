@@ -12,8 +12,12 @@
 // （GASが付けるユーザーエージェントで弾かれる。GAS側では変えられない。2026/12/01 確認）。
 // そのため新着の一覧も、夜明け入力サポートツールの /api/latest-products に読んでもらう。
 //
-// 自動転記：新着の書名が「情報入力用」で N列（出版実績URL）が空の行と一致したら、
-// 夜明け入力サポートツールの取得処理（/api/lookup）を呼び、空いているセルだけを埋める。
+// 自動転記：最新の書籍（100件。2026/12時点で約4か月分）の書名が「情報入力用」で N列（出版実績URL）が
+// 空の行と一致したら、夜明け入力サポートツールの取得処理（/api/lookup）を呼び、空いているセルだけを埋める。
+//   - 新着に限らず毎回突き合わせる。412から来月分を取り込んだ時点で、すでに刊行済みで
+//     ページが出ている本があるため（2026/12/01、N列が空の27作品のうち10作品がそうだった）。
+//     一度埋まればN列が空でなくなるので、同じ行に二度書くことはない
+//   - 前から公開されていた書籍は、埋められたときだけ知らせる（埋められなかったときは毎時の投稿を増やさない）
 //   - 取得処理はツール（東京のサーバー）のものを使う。GASのサーバーはアメリカにあり、
 //     そこから楽天を読むと楽天ブックスの商品が見つからないことがあるため（2026/10/19）
 //   - 書くのは N・J・L・M・O・X・Y の7列だけ。入っている値は上書きしない
@@ -27,6 +31,7 @@
 //   1. スクリプト プロパティに CHATWORK_TOKEN・CHATWORK_ROOM_ID・LOOKUP_KEY を入れる
 //   2. testChatworkPost を実行する（ルームに試しの投稿が1件出る。シートには書かない）
 //   3. setupShinchaku を1回実行する（今ある書籍を「見た」ことにして、1時間ごとのトリガーを作る）
+//   4. すぐ埋めたいときは checkShinchaku を1回実行する（次のトリガーを待たずに、公開済みの分を埋める）
 //
 // スクリプト プロパティ（「プロジェクトの設定」→「スクリプト プロパティ」）
 //   CHATWORK_TOKEN   … Chatwork の APIトークン。コードには書かない
@@ -40,7 +45,7 @@ const SHINCHAKU_YOAKE_SHEET_ID = '1N4WMRx0AzK2e0GYl1M6hKeTUjiMs0qM62IzXC22yj9s';
 const SHINCHAKU_YOAKE_SHEET_NAME = '情報入力用';
 const SHINCHAKU_TOOL_URL = 'https://glo-shinrensai-kanri.vercel.app/';
 
-// 覚えておく番号の数。1回に見るのは50件なので、それより十分多くする
+// 覚えておく番号の数。1回に見るのは100件なので、それより十分多くする
 const SHINCHAKU_SEEN_LIMIT = 300;
 
 // 続けてこの回数読めなかったら、Chatwork に一度だけ知らせる（1時間ごとなので6時間）
@@ -140,28 +145,49 @@ function checkShinchaku() {
 
   // 古いものから順に知らせる（一覧は新しい順なので逆にする）
   const fresh = items.filter((it) => !seenSet.has(it.id)).reverse();
-  if (!fresh.length) {
-    console.log('新着なし');
+  const freshIds = new Set(fresh.map((it) => it.id));
+
+  // 新着に限らず、N列が空の行と突き合わせて埋める
+  const report = matchAndFill_(items, settings, true);
+
+  // 前から公開されていた書籍は、実際に埋められたものだけ知らせる
+  const earlier = items
+    .filter((it) => !freshIds.has(it.id) && (report.byItem[it.id] || []).some((r) => r.filled.length))
+    .reverse();
+
+  if (!fresh.length && !earlier.length) {
+    console.log('新着なし・自動で埋めた行なし');
     return;
   }
 
-  postChatwork_(settings, buildShinchakuMessage_(fresh, matchAndFill_(fresh, settings, true)));
+  postChatwork_(settings, buildShinchakuMessage_(fresh, report, earlier));
 
   // 投稿できてから「見た」ことにする（投稿に失敗したら次回また知らせる）
   const merged = fresh.map((it) => it.id).concat(seen).slice(0, SHINCHAKU_SEEN_LIMIT);
   props.setProperty('SEEN_IDS', JSON.stringify(merged));
-  console.log(`新着 ${fresh.length} 件を知らせました`);
+  console.log(`新着 ${fresh.length} 件、前から公開されていた書籍で埋めた ${earlier.length} 件を知らせました`);
 }
 
 
-// 投稿先が合っているかを確かめる。ルームに試しの投稿が1件出る。シートには書かない
+// 投稿先が合っているかを確かめる。ルームに試しの投稿が1件出る。シートには書かない。
+// あわせて、N列が空の行のうち出版実績ページが公開済みのもの（次の確認で埋まるもの）を書く
 function testChatworkPost() {
   const settings = shinchakuSettings_();
-  const sample = fetchShinchakuItems_(settings).slice(0, 1);
-  const report = matchAndFill_(sample, settings, false);
-  postChatwork_(settings, '（試しの投稿です。最新の1件を新着として表示しています。シートには書いていません）\n' +
-    buildShinchakuMessage_(sample, report));
-  console.log(`試しの投稿をしました。読み書きするシート：${yoakeSpreadsheet_().getName()}`);
+  const items = fetchShinchakuItems_(settings);
+  const report = matchAndFill_(items, settings, false);
+
+  const ready = [];
+  items.forEach((it) => (report.byItem[it.id] || []).forEach((r) => ready.push(`・${r.rowNumber}行目${r.code ? `（${r.code}）` : ''} ${it.title}`)));
+
+  const sample = items.slice(0, 1);
+  postChatwork_(settings,
+    '（試しの投稿です。最新の1件を新着として表示しています。シートには書いていません）\n' +
+    buildShinchakuMessage_(sample, { error: report.error, byItem: {} }) +
+    (report.error
+      ? ''
+      : `\n夜明けのN列が空の行のうち、出版実績ページが公開済みのもの：${ready.length}件` +
+        (ready.length ? `（次の確認で自動で入れます）\n${ready.join('\n')}` : '')));
+  console.log(`試しの投稿をしました。読み書きするシート：${yoakeSpreadsheet_().getName()}。公開済みで埋められる行：${ready.length}件`);
 }
 
 
@@ -169,7 +195,7 @@ function testChatworkPost() {
 // 新着の一覧（ツールの /api/latest-products 経由）
 // ============================================================
 
-// 新しい順に50件。{ id, date, link, title }。書名の文字参照はツールが戻してある
+// 新しい順に100件（2026/12時点で約4か月分）。{ id, date, link, title }。書名の文字参照はツールが戻してある
 function fetchShinchakuItems_(settings) {
   const res = UrlFetchApp.fetch(SHINCHAKU_TOOL_URL + 'api/latest-products', {
     muteHttpExceptions: true,
@@ -372,12 +398,15 @@ function writeYoakeRow_(row, result, out) {
 // 投稿する文
 // ============================================================
 
-function buildShinchakuMessage_(fresh, report) {
+// fresh   … 新着の書籍（古い順）
+// earlier … 前から公開されていた書籍のうち、今回夜明けの空欄を埋めたもの（古い順）
+function buildShinchakuMessage_(fresh, report, earlier) {
+  earlier = earlier || [];
   const lines = [];
   let filledAny = false;
   let leftAny = false;
 
-  fresh.forEach((it) => {
+  const addItem = (it) => {
     const when = it.date ? Utilities.formatDate(new Date(it.date + '+09:00'), 'Asia/Tokyo', 'M/d HH:mm') : '';
     lines.push(`・${it.title}${when ? `（${when} 公開）` : ''}\n${it.link}`);
 
@@ -399,14 +428,26 @@ function buildShinchakuMessage_(fresh, report) {
         lines.push(`　　取れなかった項目：${r.missing.join('、')}`);
       }
     });
-  });
+  };
+
+  fresh.forEach(addItem);
+
+  if (earlier.length) {
+    if (fresh.length) lines.push('');
+    lines.push(`前から公開されていた書籍で、夜明けの空欄を埋めたもの（${earlier.length}件）`);
+    earlier.forEach(addItem);
+  }
 
   let tail = '';
   if (filledAny) tail += '\n\n自動で入れた値は、夜明けのシートで確かめてください（入っていた値は上書きしていません）';
   if (leftAny) tail += `\n\n残りは夜明け入力サポートツールで ①シートを読み込む → ②自動で取得 → ③シートに書き込む で埋められます\n${SHINCHAKU_TOOL_URL}`;
   if (report.error) tail += `\n\n（夜明けとの突き合わせはできませんでした：${report.error}）`;
 
-  return `[info][title]出版実績に新しい書籍が追加されました（${fresh.length}件）[/title]${lines.join('\n')}${tail}[/info]`;
+  const title = fresh.length
+    ? `出版実績に新しい書籍が追加されました（${fresh.length}件）`
+    : `夜明けの空欄を自動で入れました（${earlier.length}件）`;
+
+  return `[info][title]${title}[/title]${lines.join('\n')}${tail}[/info]`;
 }
 
 

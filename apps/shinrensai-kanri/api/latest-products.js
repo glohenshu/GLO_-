@@ -1,5 +1,5 @@
 // 出版実績の新着一覧（出版実績の新着通知GAS用）
-//   GET → { items: [{ id, date, link, title }] }  新しい順に50件
+//   GET → { items: [{ id, date, link, title }] }  新しい順に100件（2026/12時点で約4か月分）
 //
 // 出版実績サイトのサーバー（XSERVER）は、Google Apps Script からの読み取りを
 // 501 Not Implemented で止める（GASが付けるユーザーエージェントで弾かれる。2026/12/01 確認）。
@@ -11,7 +11,7 @@ import { readSession, hasLookupKey, LOOKUP_KEY_HEADER } from './_lib/session.js'
 import { UA } from './_lib/publication.js';
 
 const PRODUCTS_API =
-  'https://www.gentosha-book.com/wp-json/wp/v2/products?per_page=50&orderby=date&order=desc&_fields=id,date,link,title';
+  'https://www.gentosha-book.com/wp-json/wp/v2/products?per_page=100&orderby=date&order=desc&_fields=id,date,link,title';
 
 // 書名には &#8211; などの文字参照が入ることがある
 export function decodeEntities(s) {
