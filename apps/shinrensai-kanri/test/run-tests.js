@@ -392,7 +392,7 @@ function fakeFetch(routes) {
   const SECRET = 'x'.repeat(40);
   const CLIENT_ID = 'test-client.apps.googleusercontent.com';
   process.env.GOOGLE_CLIENT_ID = CLIENT_ID;
-  process.env.ALLOWED_EMAILS = 'fujimoto@gentosha.co.jp, Gglo_support@gentosha.co.jp';
+  process.env.ALLOWED_EMAILS = 'staff.a@gentosha.co.jp, Staff.B@gentosha.co.jp';
   process.env.SESSION_SECRET = SECRET;
   delete process.env.ALLOWED_DOMAIN;
 
@@ -400,10 +400,10 @@ function fakeFetch(routes) {
   const NOW = Date.UTC(2026, 9, 19, 3, 0, 0);
 
   {
-    const v = S.signSession('fujimoto@gentosha.co.jp', SECRET, NOW);
-    eq('セッション：正しいもの', S.verifySessionValue(v, SECRET, NOW + 1000).email, 'fujimoto@gentosha.co.jp');
+    const v = S.signSession('staff.a@gentosha.co.jp', SECRET, NOW);
+    eq('セッション：正しいもの', S.verifySessionValue(v, SECRET, NOW + 1000).email, 'staff.a@gentosha.co.jp');
     eq('セッション：期限切れ', S.verifySessionValue(v, SECRET, NOW + (S.SESSION_HOURS + 1) * 3600 * 1000), null);
-    eq('セッション：別の秘密鍵で作ったもの', S.verifySessionValue(S.signSession('fujimoto@gentosha.co.jp', 'y'.repeat(40), NOW), SECRET, NOW), null);
+    eq('セッション：別の秘密鍵で作ったもの', S.verifySessionValue(S.signSession('staff.a@gentosha.co.jp', 'y'.repeat(40), NOW), SECRET, NOW), null);
 
     const [body, sig] = v.split('.');
     const forged = Buffer.from(JSON.stringify({ e: 'someone@gentosha.co.jp', x: NOW + 1e9 })).toString('base64url');
@@ -414,10 +414,10 @@ function fakeFetch(routes) {
   {
     const c = S.config();
     const cookie = (email) => `a=1; ${S.COOKIE_NAME}=${S.signSession(email, SECRET, NOW)}; b=2`;
-    eq('許可リストの人（大文字小文字は区別しない）', S.readSession(cookie('gglo_support@gentosha.co.jp'), c, NOW).email, 'gglo_support@gentosha.co.jp');
+    eq('許可リストの人（大文字小文字は区別しない）', S.readSession(cookie('staff.b@gentosha.co.jp'), c, NOW).email, 'staff.b@gentosha.co.jp');
     eq('ログイン後に許可リストから外された人は通さない', S.readSession(cookie('former@gentosha.co.jp'), c, NOW), null);
     eq('Cookieが無い', S.readSession('', c, NOW), null);
-    eq('SESSION_SECRET が短すぎる設定では誰も通さない', S.readSession(cookie('fujimoto@gentosha.co.jp'), { ...c, secret: 'short' }, NOW), null);
+    eq('SESSION_SECRET が短すぎる設定では誰も通さない', S.readSession(cookie('staff.a@gentosha.co.jp'), { ...c, secret: 'short' }, NOW), null);
     check('Cookieは HttpOnly・Secure・SameSite=Lax', /HttpOnly/.test(S.sessionCookie('v')) && /Secure/.test(S.sessionCookie('v')) && /SameSite=Lax/.test(S.sessionCookie('v')));
   }
 
@@ -434,7 +434,7 @@ function fakeFetch(routes) {
     iss: 'https://accounts.google.com',
     aud: CLIENT_ID,
     exp: Math.floor(NOW / 1000) + 600,
-    email: 'fujimoto@gentosha.co.jp',
+    email: 'staff.a@gentosha.co.jp',
     email_verified: true,
     hd: 'gentosha.co.jp',
   };
@@ -446,10 +446,10 @@ function fakeFetch(routes) {
     }
   };
 
-  eq('IDトークン：許可リストの社員', await verify(good), 'fujimoto@gentosha.co.jp');
+  eq('IDトークン：許可リストの社員', await verify(good), 'staff.a@gentosha.co.jp');
   check('IDトークン：許可リストに無い社員', (await verify({ ...good, email: 'other@gentosha.co.jp' })).includes('登録されていません'));
-  check('IDトークン：個人のGmail（hd なし）', (await verify({ ...good, email: 'fujimoto@gmail.com', hd: undefined })).startsWith('NG:'));
-  check('IDトークン：hd を偽っても、アドレスのドメインが違えば通さない', (await verify({ ...good, email: 'fujimoto@example.com' })).startsWith('NG:'));
+  check('IDトークン：個人のGmail（hd なし）', (await verify({ ...good, email: 'staff.a@gmail.com', hd: undefined })).startsWith('NG:'));
+  check('IDトークン：hd を偽っても、アドレスのドメインが違えば通さない', (await verify({ ...good, email: 'staff.a@example.com' })).startsWith('NG:'));
   check('IDトークン：別のアプリ宛て', (await verify({ ...good, aud: 'other-app' })).includes('このアプリ宛て'));
   check('IDトークン：期限切れ', (await verify({ ...good, exp: Math.floor(NOW / 1000) - 1 })).includes('期限'));
   check('IDトークン：メール未確認', (await verify({ ...good, email_verified: false })).startsWith('NG:'));
@@ -461,7 +461,7 @@ function fakeFetch(routes) {
 
   const { default: middleware } = await load('middleware.js');
   const req = (p, cookie) => new Request(`https://example.vercel.app${p}`, { headers: cookie ? { cookie } : {} });
-  const okCookie = `${S.COOKIE_NAME}=${S.signSession('fujimoto@gentosha.co.jp', SECRET)}`;
+  const okCookie = `${S.COOKIE_NAME}=${S.signSession('staff.a@gentosha.co.jp', SECRET)}`;
 
   {
     const r = middleware(req('/'));
@@ -498,6 +498,44 @@ function fakeFetch(routes) {
     eq('API本体：合言葉が合えば中身へ進む', (await call({ 'x-lookup-key': KEY }, {})).body.message, '書籍タイトルも出版実績URLも空です');
     delete process.env.LOOKUP_KEY;
   }
+
+  // 新着の一覧（GAS からは出版実績サイトを読めないので、ツールが代わりに読む）
+  process.env.LOOKUP_KEY = KEY;
+  eq('合言葉：/api/latest-products も通す', middleware(keyReq('/api/latest-products', KEY)).headers.get('x-middleware-next'), '1');
+  eq('合言葉：/api/latest-products でも、違えば 401', middleware(keyReq('/api/latest-products', 'x'.repeat(48))).status, 401);
+  {
+    const { default: latest } = await load('api/latest-products.js');
+    const realFetch = globalThis.fetch;
+    const call = async (headers, fake) => {
+      globalThis.fetch = fake;
+      const out = { headers: {} };
+      const res = {
+        status: (c) => ((out.status = c), res),
+        json: (o) => ((out.body = o), res),
+        setHeader: (k, v) => (out.headers[k] = v),
+      };
+      try {
+        await latest({ method: 'GET', headers }, res);
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+      return out;
+    };
+    const okFetch = async (url, opt) => ({
+      ok: true,
+      status: 200,
+      json: async () => [
+        { id: 35079, date: '2026-11-25T12:00:32', link: 'https://www.gentosha-book.com/products/9784344694774/', title: { rendered: '福澤諭吉&#8211;「日本男子論」&amp;' }, ua: opt.headers['User-Agent'] },
+      ],
+    });
+    const r = await call({ 'x-lookup-key': KEY }, okFetch);
+    eq('新着一覧：書名の文字参照を戻して返す', [r.status, r.body.items[0].id, r.body.items[0].title], [200, 35079, '福澤諭吉–「日本男子論」&']);
+    eq('新着一覧：GAS用に余計な項目は返さない', Object.keys(r.body.items[0]).sort(), ['date', 'id', 'link', 'title']);
+    eq('新着一覧：合言葉が違えば 401（入口を素通りしたとき用）', (await call({ 'x-lookup-key': 'nope' }, okFetch)).status, 401);
+    const ng = await call({ 'x-lookup-key': KEY }, async () => ({ ok: false, status: 501 }));
+    eq('新着一覧：出版実績サイトに断られたら 502 と理由', [ng.status, ng.body.error], [502, '出版実績サイトを読めませんでした（HTTP 501）']);
+  }
+  delete process.env.LOOKUP_KEY;
 
 
   console.log(`\n${pass + fail}件中 ${pass}件OK / ${fail}件NG`);

@@ -8,6 +8,10 @@
 // ページのHTMLは読まない（作りが変わると壊れるため）。
 // なお /products-list/feed/ はコメント用のフィードで、書籍は載らない。
 //
+// 出版実績サイトのサーバー（XSERVER）は、GASからの読み取りを 501 Not Implemented で止める
+// （GASが付けるユーザーエージェントで弾かれる。GAS側では変えられない。2026/12/01 確認）。
+// そのため新着の一覧も、夜明け入力サポートツールの /api/latest-products に読んでもらう。
+//
 // 自動転記：新着の書名が「情報入力用」で N列（出版実績URL）が空の行と一致したら、
 // 夜明け入力サポートツールの取得処理（/api/lookup）を呼び、空いているセルだけを埋める。
 //   - 取得処理はツール（東京のサーバー）のものを使う。GASのサーバーはアメリカにあり、
@@ -27,13 +31,10 @@
 // スクリプト プロパティ（「プロジェクトの設定」→「スクリプト プロパティ」）
 //   CHATWORK_TOKEN   … Chatwork の APIトークン。コードには書かない
 //   CHATWORK_ROOM_ID … 投稿先のルームID（ルームのURLの #!rid の後ろの数字）
-//   LOOKUP_KEY       … 自動転記用の合言葉。Vercel の環境変数 LOOKUP_KEY と同じ値。
-//                      無ければ自動転記はせず、通知だけする
+//   LOOKUP_KEY       … ツールを呼ぶための合言葉。Vercel の環境変数 LOOKUP_KEY と同じ値。
+//                      新着の一覧も自動転記もツール経由なので、無ければ動かない
 //   SEEN_IDS         … 見た書籍の番号。このスクリプトが書く。消すと次回は全件を「見た」ことにし直す
 //   FAIL_COUNT       … 続けて読めなかった回数。このスクリプトが書く
-
-const SHINCHAKU_API =
-  'https://www.gentosha-book.com/wp-json/wp/v2/products?per_page=50&orderby=date&order=desc&_fields=id,date,link,title';
 
 const SHINCHAKU_YOAKE_SHEET_ID = '1N4WMRx0AzK2e0GYl1M6hKeTUjiMs0qM62IzXC22yj9s';
 const SHINCHAKU_YOAKE_SHEET_NAME = '情報入力用';
@@ -81,10 +82,10 @@ const SHINCHAKU_HEADERS = [
 
 function setupShinchaku() {
   const props = PropertiesService.getScriptProperties();
-  shinchakuSettings_(); // トークンとルームIDが無ければ、ここで止まる
+  const settings = shinchakuSettings_(); // トークン・ルームID・合言葉が無ければ、ここで止まる
 
   // 今ある書籍は通知しない。「見た」ことにしておく
-  const items = fetchShinchakuItems_();
+  const items = fetchShinchakuItems_(settings);
   props.setProperty('SEEN_IDS', JSON.stringify(items.map((it) => it.id)));
   props.setProperty('FAIL_COUNT', '0');
 
@@ -111,7 +112,7 @@ function checkShinchaku() {
 
   let items;
   try {
-    items = fetchShinchakuItems_();
+    items = fetchShinchakuItems_(settings);
   } catch (e) {
     // 一時的に読めないことはある。何度も続いたときだけ知らせる
     const fails = Number(props.getProperty('FAIL_COUNT') || 0) + 1;
@@ -156,7 +157,7 @@ function checkShinchaku() {
 // 投稿先が合っているかを確かめる。ルームに試しの投稿が1件出る。シートには書かない
 function testChatworkPost() {
   const settings = shinchakuSettings_();
-  const sample = fetchShinchakuItems_().slice(0, 1);
+  const sample = fetchShinchakuItems_(settings).slice(0, 1);
   const report = matchAndFill_(sample, settings, false);
   postChatwork_(settings, '（試しの投稿です。最新の1件を新着として表示しています。シートには書いていません）\n' +
     buildShinchakuMessage_(sample, report));
@@ -165,44 +166,29 @@ function testChatworkPost() {
 
 
 // ============================================================
-// 出版実績のAPI
+// 新着の一覧（ツールの /api/latest-products 経由）
 // ============================================================
 
-function fetchShinchakuItems_() {
-  const res = UrlFetchApp.fetch(SHINCHAKU_API, {
+// 新しい順に50件。{ id, date, link, title }。書名の文字参照はツールが戻してある
+function fetchShinchakuItems_(settings) {
+  const res = UrlFetchApp.fetch(SHINCHAKU_TOOL_URL + 'api/latest-products', {
     muteHttpExceptions: true,
-    headers: { Accept: 'application/json' },
+    headers: { 'X-Lookup-Key': settings.lookupKey, Accept: 'application/json' },
   });
   const status = res.getResponseCode();
-  if (status !== 200) throw new Error(`HTTP ${status}`);
 
-  let json;
+  let json = {};
   try {
     json = JSON.parse(res.getContentText());
   } catch (e) {
-    throw new Error('JSONではない応答が返りました');
+    // JSONでなければ下の status で扱う
   }
-  if (!Array.isArray(json) || !json.length) throw new Error('書籍が1件も返りませんでした');
 
-  return json.map((p) => ({
-    id: p.id,
-    date: String(p.date || ''),
-    link: String(p.link || ''),
-    title: decodeEntities_(String((p.title && p.title.rendered) || '')),
-  }));
-}
+  if (status === 401) throw new Error('ツールに断られました（401）。LOOKUP_KEY が Vercel の環境変数と同じか確かめてください');
+  if (status !== 200) throw new Error(json.error || `ツールを呼べませんでした（HTTP ${status}）`);
+  if (!Array.isArray(json.items) || !json.items.length) throw new Error('書籍が1件も返りませんでした');
 
-// 書名には &#8211; などの文字参照が入ることがある
-function decodeEntities_(s) {
-  return s
-    .replace(/&#(\d+);/g, (m, n) => String.fromCharCode(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (m, n) => String.fromCharCode(parseInt(n, 16)))
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&nbsp;/g, ' ')
-    .trim();
+  return json.items;
 }
 
 
@@ -293,10 +279,6 @@ function matchAndFill_(items, settings, write) {
       const out = { rowNumber: r.rowNumber, code: r.code, filled: [], missing: [], error: '' };
       if (!write) return out;
 
-      if (!settings.lookupKey) {
-        out.error = 'LOOKUP_KEY が設定されていないため、自動では入れていません';
-        return out;
-      }
       if (hits.length > 1) {
         out.error = `同じ書名の行が${hits.length}行あるため、自動では入れていません`;
         return out;
@@ -436,10 +418,11 @@ function shinchakuSettings_() {
   const props = PropertiesService.getScriptProperties();
   const token = String(props.getProperty('CHATWORK_TOKEN') || '').trim();
   const roomId = String(props.getProperty('CHATWORK_ROOM_ID') || '').trim();
-  if (!token || !/^\d+$/.test(roomId)) {
-    throw new Error('スクリプト プロパティに CHATWORK_TOKEN と CHATWORK_ROOM_ID（数字）を入れてください');
+  const lookupKey = String(props.getProperty('LOOKUP_KEY') || '').trim();
+  if (!token || !/^\d+$/.test(roomId) || !lookupKey) {
+    throw new Error('スクリプト プロパティに CHATWORK_TOKEN・CHATWORK_ROOM_ID（数字）・LOOKUP_KEY を入れてください');
   }
-  return { token, roomId, lookupKey: String(props.getProperty('LOOKUP_KEY') || '').trim() };
+  return { token, roomId, lookupKey };
 }
 
 function postChatwork_(settings, body) {

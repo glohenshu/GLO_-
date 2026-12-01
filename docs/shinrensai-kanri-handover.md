@@ -66,7 +66,7 @@ URL・著者名・Amazon・楽天は20/20、分量19/20、キャッチ19/20、�
 | `SHEET_ID` | 書き込み先のシートID。**試すときはシートのコピーのIDにする** |
 | `SHEET_NAME` | 省略可。既定は `情報入力用` |
 | `ALLOWED_DOMAIN` | 省略可。既定は `gentosha.co.jp` |
-| `LOOKUP_KEY` | 出版実績の新着通知GAS（§8）が `/api/lookup` を呼ぶための合言葉。32文字以上。GASのスクリプト プロパティにも同じ値を入れる。無ければGASからの呼び出しは通らない |
+| `LOOKUP_KEY` | 出版実績の新着通知GAS（§8）が `/api/lookup`・`/api/latest-products` を呼ぶための合言葉。32文字以上。GASのスクリプト プロパティにも同じ値を入れる。無ければGASからの呼び出しは通らない |
 
 3. デプロイ後、本番URLで次を確かめる
    - ログインしていない状態で `/`・`/app.js`・`/api/lookup` が開けないこと
@@ -110,7 +110,9 @@ ALLOWED_EMAILS=自分のアドレス SHEET_ID=シートのコピーのID node ap
 書名が「情報入力用」で N列（出版実績URL）が空の行と一致すれば、空いているセルを自動で埋める。
 
 - 新着は WordPress のAPI（`/wp-json/wp/v2/products?orderby=date&order=desc`）の id で見分ける。一覧ページと同じ並び。`/products-list/feed/` はコメント用で空なので使えない
-- 値の取得は、このツールの `/api/lookup` を合言葉（`X-Lookup-Key` ＝ `LOOKUP_KEY`）で呼ぶ。GASのサーバーはアメリカにあり、楽天の紙の本が取れないことがあるため、東京で動くツールに任せる。合言葉で通すのは `/api/lookup` だけ（`middleware.js`・`api/lookup.js`）
+- **GASは出版実績サイトを直接読めない**。サイトのサーバー（XSERVER）が、GASのユーザーエージェントを 501 Not Implemented で止める（2026/12/01 確認。GAS側では変えられない）。そのため新着の一覧は、このツールの `/api/latest-products` が代わりに読んで返す
+- 値の取得も、このツールの `/api/lookup` を呼ぶ（楽天の紙の本も、東京で動くツールなら取れる）
+- どちらも合言葉（`X-Lookup-Key` ＝ `LOOKUP_KEY`）で呼ぶ。合言葉で通すのはこの2つだけ（`middleware.js` の `KEY_PATHS`）。GASは `LOOKUP_KEY` が無いと動かない
 - 書き込みの決まりはツールと同じ：7列だけ／空いているセルだけ／制作Noで行を探す／書く直前に見出しと書名を確かめる。同じ書名でN列が空の行が2つ以上あれば書かない。`=` などで始まる値は先頭に `'` を付けて文字として入れる
 - 夜明けのシートに付ける。付けたシートを読み書きするので、【テスト】のコピーに付ければコピーで試せる。どのシートにも付けなければ本物の夜明けを読み書きする
 - スクリプト プロパティ：`CHATWORK_TOKEN`・`CHATWORK_ROOM_ID`・`LOOKUP_KEY`（`SEEN_IDS`・`FAIL_COUNT` はスクリプトが書く）

@@ -27,11 +27,17 @@ const PUBLIC_PATHS = new Set([
   '/api/config',
 ]);
 
+// 合言葉（X-Lookup-Key）でも開けるもの。画面やほかのAPIは開けない
+const KEY_PATHS = new Set([
+  '/api/lookup',
+  '/api/latest-products',
+]);
+
 export default function middleware(request) {
   const url = new URL(request.url);
 
-  // GAS からの自動取得は、/api/lookup に限って合言葉で通す（session.js の hasLookupKey）
-  const byKey = url.pathname === '/api/lookup' && hasLookupKey(request.headers.get(LOOKUP_KEY_HEADER));
+  // 出版実績の新着通知GASからの呼び出しは、この2つに限って合言葉で通す（session.js の hasLookupKey）
+  const byKey = KEY_PATHS.has(url.pathname) && hasLookupKey(request.headers.get(LOOKUP_KEY_HEADER));
 
   if (PUBLIC_PATHS.has(url.pathname) || byKey || readSession(request.headers.get('cookie'))) {
     return new Response(null, { headers: { 'x-middleware-next': '1' } });

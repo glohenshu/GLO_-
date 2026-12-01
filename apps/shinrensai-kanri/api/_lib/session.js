@@ -116,9 +116,9 @@ export function readSession(cookieHeader, c = config(), now = Date.now()) {
 // 合言葉（GASからの自動取得用）
 //
 // 出版実績の新着通知GAS（gas/shuppan-shinchaku-chatwork.gs）は、人がログインせずに
-// /api/lookup を呼ぶ。そのときだけ、ヘッダー X-Lookup-Key の合言葉で通す。
+// /api/lookup と /api/latest-products を呼ぶ。そのときだけ、ヘッダー X-Lookup-Key の合言葉で通す。
 //   LOOKUP_KEY … Vercel の環境変数。GASのスクリプト プロパティにも同じ値を入れる。32文字以上
-// 合言葉で通すのは /api/lookup だけ（画面やほかのAPIには使えない）。
+// 合言葉で通すのはこの2つだけ（画面やほかのAPIには使えない。middleware.js の KEY_PATHS）。
 // 未設定・短すぎるときは、合言葉の入口ごと閉じる。
 // ============================================================
 
