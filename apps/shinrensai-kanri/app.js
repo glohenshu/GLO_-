@@ -173,7 +173,13 @@
       render();
 
       const blanks = state.rows.filter(hasBlank).length;
-      showStatus(`${state.rows.length} 作品を読み込みました（空いているセルがある作品：${blanks}）。② 自動で取得 を押してください`, 'ok');
+      const skipped = L.countSkippedRows(values);
+      showStatus(
+        `${state.rows.length} 作品を読み込みました（空いているセルがある作品：${blanks}）。` +
+        (skipped ? `S列が「${L.SKIP_SPECIAL.join('・')}」の ${skipped} 作品は読み込んでいません。` : '') +
+        '② 自動で取得 を押してください',
+        'ok'
+      );
     } catch (e) {
       showStatus(String(e.message || e), 'error');
     } finally {

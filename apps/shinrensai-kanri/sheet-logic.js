@@ -11,6 +11,7 @@
 //   4. 書き込む直前にシートを読み直し、セルの中身が画面に出したときのままかを確かめる。
 //      その間に誰かが手で入れた値は上書きしない
 //   5. 見出し行が想定と違えば、何も書かずに止める（列の並びが変わったとき用）
+//   6. S列（特殊）が「コンテスト」の行は読み込まない（2026/12/02 ユーザー判断）
 // ============================================================
 
 (function (root) {
@@ -24,7 +25,11 @@
     releaseDate: 6,   // G 刊行日
     title: 7,         // H 書籍タイトル
     subtitle: 8,      // I サブタイトル
+    special: 18,      // S 特殊（通常・新規一括・コンテスト など）
   };
+
+  // S列（特殊）がこの値の行は、読み込まない（画面に出さず、取得も書き込みもしない）
+  const SKIP_SPECIAL = ['コンテスト'];
 
   // 書き込む列
   const FIELDS = [
@@ -43,6 +48,7 @@
     { col: COL.releaseDate, letter: 'G', text: '刊行日' },
     { col: COL.title, letter: 'H', text: '書籍タイトル' },
     { col: COL.subtitle, letter: 'I', text: 'サブタイトル' },
+    { col: COL.special, letter: 'S', text: '特殊' },
     { col: 9, letter: 'J', text: '著者名' },
     { col: 11, letter: 'L', text: 'キャッチ' },
     { col: 12, letter: 'M', text: '内容紹介' },
@@ -71,6 +77,17 @@
   }
 
 
+  // 読み込まない行か（S列がコンテストなど）
+  function isSkippedRow(row) {
+    return SKIP_SPECIAL.includes(cell(row, COL.special).trim());
+  }
+
+  // 書籍タイトルがあるのに、読み込まなかった行の数（画面に件数を出すため）
+  function countSkippedRows(values) {
+    return (values || []).filter((row, i) => i > 0 && cell(row, COL.title).trim() && isSkippedRow(row)).length;
+  }
+
+
   // values … Sheets API の values.get の結果（1行目が見出し）
   function parseRows(values) {
     const rows = [];
@@ -78,7 +95,7 @@
     (values || []).forEach((row, i) => {
       if (i === 0) return;
       const title = cell(row, COL.title).trim();
-      if (!title) return;
+      if (!title || isSkippedRow(row)) return;
 
       const current = {};
       FIELDS.forEach((f) => (current[f.key] = cell(row, f.col)));
@@ -240,7 +257,9 @@
   }
 
 
-  const api = { COL, FIELDS, checkHeader, parseRows, rowKey, planCells, sameValue, buildWrites, cellRequest };
+  const api = {
+    COL, FIELDS, SKIP_SPECIAL, checkHeader, isSkippedRow, countSkippedRows, parseRows, rowKey, planCells, sameValue, buildWrites, cellRequest,
+  };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SheetLogic = api;

@@ -311,6 +311,25 @@ function fakeFetch(routes) {
   eq('行のキーは制作No', rows.map((r) => r.key), ['no:25288', 'no:25303']);
 
   {
+    // S列（特殊）が「コンテスト」の行は読み込まない（2026/12/02 ユーザー判断）
+    const withContest = [
+      HEADER,
+      row({ 2: '25303', 7: '鰹がくれたこの道を', 18: '通常' }),
+      row({ 2: '26001', 7: 'コンテストの作品', 17: 'コンテスト', 18: 'コンテスト' }),
+      row({ 2: '26002', 7: '前後に空白のあるコンテスト', 18: ' コンテスト ' }),
+      row({ 2: '26003', 7: '新規一括の作品', 18: '新規一括' }),
+      row({ 2: '26004', 7: '原稿形態だけコンテスト', 17: 'コンテスト', 18: '通常' }),
+      row({ 2: '', 7: '', 18: 'コンテスト' }),
+    ];
+    eq('S列がコンテストの行は読み込まない', L.parseRows(withContest).map((r) => r.productionNo), ['25303', '26003', '26004']);
+    eq('読み込まなかったコンテストの件数（書籍タイトルのある行だけ数える）', L.countSkippedRows(withContest), 2);
+
+    const moved = HEADER.slice();
+    moved[18] = '新しい列';
+    check('S列の見出しが「特殊」でなければ止める', L.checkHeader(moved).some((p) => p.startsWith('S列')));
+  }
+
+  {
     const plan = L.planCells(rows[0], {
       url: 'https://www.gentosha-book.com/products/9784344699823',
       author: '大川 昂潤',
