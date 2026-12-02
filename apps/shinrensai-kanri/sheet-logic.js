@@ -12,6 +12,8 @@
 //      その間に誰かが手で入れた値は上書きしない
 //   5. 見出し行が想定と違えば、何も書かずに止める（列の並びが変わったとき用）
 //   6. S列（特殊）が「コンテスト」の行は読み込まない（2026/12/02 ユーザー判断）
+//   7. R列（原稿形態）が「電子のみ」の行は、分量（O列）を見ない。電子のみの作品は出版実績ページに
+//      ページ数が無いので、空欄でも「空いているセル」に数えず、取得も書き込みもしない（2026/12/02 ユーザー判断）
 // ============================================================
 
 (function (root) {
@@ -25,11 +27,17 @@
     releaseDate: 6,   // G 刊行日
     title: 7,         // H 書籍タイトル
     subtitle: 8,      // I サブタイトル
+    format: 17,       // R 原稿形態（紙・電子のみ・コンテスト など）
     special: 18,      // S 特殊（通常・新規一括・コンテスト など）
   };
 
   // S列（特殊）がこの値の行は、読み込まない（画面に出さず、取得も書き込みもしない）
   const SKIP_SPECIAL = ['コンテスト'];
+
+  // R列（原稿形態）がこの値の行は、ここに挙げた項目を見ない（FIELDS の key）
+  const SKIP_FIELDS_BY_FORMAT = {
+    電子のみ: ['pages'],
+  };
 
   // 書き込む列
   const FIELDS = [
@@ -48,6 +56,7 @@
     { col: COL.releaseDate, letter: 'G', text: '刊行日' },
     { col: COL.title, letter: 'H', text: '書籍タイトル' },
     { col: COL.subtitle, letter: 'I', text: 'サブタイトル' },
+    { col: COL.format, letter: 'R', text: '原稿形態' },
     { col: COL.special, letter: 'S', text: '特殊' },
     { col: 9, letter: 'J', text: '著者名' },
     { col: 11, letter: 'L', text: 'キャッチ' },
@@ -109,11 +118,23 @@
         releaseDate: cell(row, COL.releaseDate).trim(),
         title,
         subtitle: cell(row, COL.subtitle).trim(),
+        format: cell(row, COL.format).trim(),
         current,
       });
     });
 
     return rows;
+  }
+
+
+  // この行では見ない項目か（電子のみの分量など）
+  function isFieldSkipped(row, key) {
+    return (SKIP_FIELDS_BY_FORMAT[row.format] || []).includes(key);
+  }
+
+  // 見るべき項目に空欄があるか（②自動で取得 の対象・「空いているセルがある作品」の数え方）
+  function hasBlank(row) {
+    return FIELDS.some((f) => !isFieldSkipped(row, f.key) && isBlank(row.current[f.key]));
   }
 
 
@@ -139,6 +160,7 @@
   //   differs … シートに別の値が入っている → 上書きは選んだときだけ（最初はチェックなし）
   //   same    … 同じ値 → 何もしない
   //   none    … 取得できなかった → 何もしない
+  //   skip    … この行では見ない項目（電子のみの分量） → 何もしない
   function planCells(row, fetchedValues) {
     const fetched = fetchedValues || {};
 
@@ -147,7 +169,8 @@
       const value = String(fetched[f.key] == null ? '' : fetched[f.key]);
 
       let state;
-      if (isBlank(value)) state = 'none';
+      if (isFieldSkipped(row, f.key)) state = 'skip';
+      else if (isBlank(value)) state = 'none';
       else if (isBlank(current)) state = 'fill';
       else if (sameValue(f, current, value)) state = 'same';
       else state = 'differs';
@@ -258,7 +281,8 @@
 
 
   const api = {
-    COL, FIELDS, SKIP_SPECIAL, checkHeader, isSkippedRow, countSkippedRows, parseRows, rowKey, planCells, sameValue, buildWrites, cellRequest,
+    COL, FIELDS, SKIP_SPECIAL, SKIP_FIELDS_BY_FORMAT, checkHeader, isSkippedRow, countSkippedRows, parseRows, rowKey,
+    isFieldSkipped, hasBlank, planCells, sameValue, buildWrites, cellRequest,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

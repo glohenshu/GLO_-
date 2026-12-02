@@ -187,8 +187,9 @@
     }
   }
 
+  // 電子のみの分量など、その行で見ない項目の空欄は数えない（sheet-logic.js）
   function hasBlank(row) {
-    return L.FIELDS.some((f) => String(row.current[f.key] || '').trim() === '');
+    return L.hasBlank(row);
   }
 
 
@@ -339,6 +340,7 @@
     differs: 'シートと違う',
     same: 'シートと同じ',
     none: '取得できず',
+    skip: '対象外',
   };
 
   const LOOKUP_LABEL = {
@@ -425,7 +427,11 @@
       tbody.appendChild(el('tr', { class: c ? `is-${c.state}` : '' }, [
         el('th', { scope: 'row' }, [f.label, el('span', { class: 'col-letter', text: `${f.letter}列` })]),
         el('td', {}, [valueBox(current, '（空欄）')]),
-        el('td', {}, [c ? valueBox(c.value, note || '（取得できず）') : el('span', { class: 'muted', text: '―' })]),
+        el('td', {}, [
+          !c ? el('span', { class: 'muted', text: '―' })
+            : c.state === 'skip' ? el('span', { class: 'muted', text: `（${row.format}の作品は見ません）` })
+            : valueBox(c.value, note || '（取得できず）'),
+        ]),
         el('td', { class: 'pick-cell' }, [pick]),
       ]));
     });

@@ -330,6 +330,28 @@ function fakeFetch(routes) {
   }
 
   {
+    // R列（原稿形態）が「電子のみ」の行は、分量（O列）を見ない（2026/12/02 ユーザー判断）
+    const filledExceptPages = { 9: '著者', 11: 'キャッチ', 12: '内容', 13: 'https://www.gentosha-book.com/products/x/', 23: 'https://www.amazon.co.jp/dp/B0XXXXXXXX', 24: 'https://books.rakuten.co.jp/rk/abc/' };
+    const [ebook, paper] = L.parseRows([
+      HEADER,
+      row({ 2: '30001', 7: '電子のみの作品', 17: '電子のみ', ...filledExceptPages }),
+      row({ 2: '30002', 7: '紙の作品', 17: '紙', ...filledExceptPages }),
+    ]);
+    eq('電子のみ：R列を読む', ebook.format, '電子のみ');
+    eq('電子のみ：分量が空でも「空いているセルがある作品」に数えない', L.hasBlank(ebook), false);
+    eq('紙：分量が空なら「空いているセルがある作品」に数える', L.hasBlank(paper), true);
+
+    const plan = L.planCells(ebook, { pages: '208' });
+    const pages = plan.find((c) => c.key === 'pages');
+    eq('電子のみ：分量は値が取れても「対象外」で、書き込まない', [pages.state, pages.checked], ['skip', false]);
+    eq('紙：分量は今までどおり書き込む', L.planCells(paper, { pages: '208' }).find((c) => c.key === 'pages').state, 'fill');
+
+    const moved = HEADER.slice();
+    moved[17] = '新しい列';
+    check('R列の見出しが「原稿形態」でなければ止める', L.checkHeader(moved).some((p) => p.startsWith('R列')));
+  }
+
+  {
     const plan = L.planCells(rows[0], {
       url: 'https://www.gentosha-book.com/products/9784344699823',
       author: '大川 昂潤',

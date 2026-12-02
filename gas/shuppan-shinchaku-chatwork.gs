@@ -23,6 +23,8 @@
 //   - 書くのは N・J・L・M・O・X・Y の7列だけ。入っている値は上書きしない
 //   - 行は制作No（C列）で探し、書く直前に見出しとセルの中身を確かめる
 //   - S列（特殊）が「コンテスト」の行は突き合わせない（夜明け入力サポートツールと同じ。2026/12/02）
+//   - R列（原稿形態）が「電子のみ」の行は、分量（O列）を書かず、取れなかった項目にも数えない
+//     （電子のみの作品は出版実績ページにページ数が無いため。ツールと同じ。2026/12/02）
 //   - 何を埋めたか・何が取れなかったかを、通知と一緒に投稿する
 //
 // 置き方：夜明けのシートに付ける（「拡張機能」→「Apps Script」に新しいファイルとして貼る）。
@@ -64,10 +66,15 @@ const SHINCHAKU_LOG_SHEET_NAME = '自動転記ログ';
 const SHINCHAKU_LOG_HEADER = ['日時', '種類', '書籍タイトル', '行', 'カテゴリコード', '入れた項目', '取れなかった項目・理由', '出版実績URL'];
 
 // 「情報入力用」の列。0始まり（A=0）。夜明け入力サポートツール（apps/shinrensai-kanri/sheet-logic.js）と同じ並び
-const SHINCHAKU_COL = { code: 1, productionNo: 2, releaseDate: 6, title: 7, subtitle: 8, url: 13, special: 18 };
+const SHINCHAKU_COL = { code: 1, productionNo: 2, releaseDate: 6, title: 7, subtitle: 8, url: 13, format: 17, special: 18 };
 
 // S列（特殊）がこの値の行は、突き合わせも書き込みもしない（ツールの sheet-logic.js の SKIP_SPECIAL と同じ）
 const SHINCHAKU_SKIP_SPECIAL = ['コンテスト'];
+
+// R列（原稿形態）がこの値の行は、ここに挙げた項目を書かない（ツールの SKIP_FIELDS_BY_FORMAT と同じ）
+const SHINCHAKU_SKIP_FIELDS_BY_FORMAT = {
+  電子のみ: ['pages'],
+};
 
 // 自動で埋める7列。key は /api/lookup の values の名前
 const SHINCHAKU_FIELDS = [
@@ -86,6 +93,7 @@ const SHINCHAKU_HEADERS = [
   { col: 6, text: '刊行日' },
   { col: 7, text: '書籍タイトル' },
   { col: 8, text: 'サブタイトル' },
+  { col: 17, text: '原稿形態' },
   { col: 18, text: '特殊' },
   { col: 9, text: '著者名' },
   { col: 11, text: 'キャッチ' },
@@ -413,7 +421,10 @@ function writeYoakeRow_(row, result, out) {
     }
 
     out.rowNumber = i + 1;
+    const skipFields = SHINCHAKU_SKIP_FIELDS_BY_FORMAT[String(now[C.format] || '').trim()] || [];
+
     SHINCHAKU_FIELDS.forEach((f) => {
+      if (skipFields.includes(f.key)) return; // 電子のみの分量など、その行では見ない項目
       const value = String((result.values && result.values[f.key]) || '');
       if (!value) {
         const note = result.notes && result.notes[f.key];
